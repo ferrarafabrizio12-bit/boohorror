@@ -500,6 +500,25 @@ function makeRelicSprite(rarity) {
   return b;
 }
 
+function makeHealSprite(large = false) {
+  const b = makeBuffer();
+  if (large) {
+    // Large Medkit Box with glowing green border and bold red cross
+    fillRect(b, 15, 21, 34, 28, rgba(90, 255, 140, 120));
+    fillRect(b, 17, 23, 30, 24, rgba(235, 240, 245));
+    fillRect(b, 26, 18, 12, 5, rgba(160, 170, 180)); // handle
+    fillRect(b, 29, 27, 6, 16, rgba(225, 35, 45)); // cross vertical
+    fillRect(b, 24, 32, 16, 6, rgba(225, 35, 45)); // cross horizontal
+  } else {
+    // Small Bandages / Painkillers Pack
+    fillRect(b, 20, 26, 24, 20, rgba(90, 255, 140, 100));
+    fillRect(b, 22, 28, 20, 16, rgba(225, 230, 235));
+    fillRect(b, 30, 31, 4, 10, rgba(225, 40, 50));
+    fillRect(b, 27, 34, 10, 4, rgba(225, 40, 50));
+  }
+  return b;
+}
+
 export function createAssets() {
   return {
     walls: createWallTextures(),
@@ -520,6 +539,8 @@ export function createAssets() {
       ammo_smg: makeAmmoSprite(rgba(75, 145, 205), rgba(165, 220, 255)),
       ammo_shotgun: makeAmmoSprite(rgba(195, 45, 45), rgba(245, 195, 70)),
       ammo_sniper: makeAmmoSprite(rgba(65, 175, 115), rgba(220, 255, 165)),
+      heal_small: makeHealSprite(false),
+      heal_large: makeHealSprite(true),
       relic_common: makeRelicSprite('common'),
       relic_rare: makeRelicSprite('rare'),
       relic_epic: makeRelicSprite('epic'),

@@ -5,6 +5,7 @@ export class SoundEngine {
     this.ctx = null;
     this.master = null;
     this.muted = false;
+    this.volume = 0.75;
     this.ambientGain = null;
     this.opGain = null;
     this.staticGain = null;
@@ -18,13 +19,27 @@ export class SoundEngine {
 
   init() {
     if (this.initialized) {
-      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        try { this.ctx.resume(); } catch {}
+      }
       return;
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
+    if (this.ctx.state === 'suspended') {
+      try { this.ctx.resume(); } catch {}
+    }
+
+    // iOS Safari unlock: play a 1-sample silent buffer inside user gesture
+    try {
+      const silent = this.ctx.createBuffer(1, 1, 22050);
+      const src = this.ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch {}
     const comp = this.ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.knee.value = 18;
@@ -33,7 +48,7 @@ export class SoundEngine {
     comp.release.value = 0.18;
 
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.7;
+    this.master.gain.value = this.muted ? 0 : this.volume;
     this.master.connect(comp);
     comp.connect(this.ctx.destination);
 
@@ -41,10 +56,17 @@ export class SoundEngine {
     this.initialized = true;
   }
 
+  setVolume(vol) {
+    this.volume = Math.max(0, Math.min(1, vol));
+    if (this.master && !this.muted) {
+      this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
+    }
+  }
+
   setMuted(m) {
     this.muted = m;
     if (this.master) {
-      this.master.gain.setTargetAtTime(m ? 0 : 0.7, this.ctx.currentTime, 0.04);
+      this.master.gain.setTargetAtTime(m ? 0 : this.volume, this.ctx.currentTime, 0.04);
     }
   }
 
@@ -618,5 +640,37 @@ export class SoundEngine {
       osc.start(now + i * 0.065);
       osc.stop(now + i * 0.065 + 0.3);
     });
+  }
+
+  playHealPickup() {
+    if (!this.initialized || this.muted) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((f, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now + i * 0.06);
+      g.gain.setValueAtTime(0.16, now + i * 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.22);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(now + i * 0.06);
+      osc.stop(now + i * 0.06 + 0.24);
+    });
+  }
+
+  playTypeBlip() {
+    if (!this.initialized || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(340 + Math.random() * 90, now);
+    g.gain.setValueAtTime(0.04, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.032);
   }
 }

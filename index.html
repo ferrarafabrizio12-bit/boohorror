@@ -2,7 +2,12 @@
 <html lang="it">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
@@ -98,6 +103,21 @@
               ESC: Pausa
             </div>
           </div>
+
+          <!-- TOUCH CONTROLS (Mobile / Tablet iOS & Android) -->
+          <div id="touch-controls" style="display: none">
+            <div id="touch-look-zone"></div>
+            <div id="touch-joy-base">
+              <div id="touch-joy-knob"></div>
+            </div>
+            <div id="touch-actions">
+              <button id="tbtn-attack" class="tbtn tbtn-main" type="button">SPARA</button>
+              <button id="tbtn-drink" class="tbtn tbtn-drink" type="button">BEVI</button>
+              <button id="tbtn-interact" class="tbtn" type="button">APRI</button>
+              <button id="tbtn-weapon" class="tbtn" type="button">ARMA</button>
+              <button id="tbtn-drop" class="tbtn" type="button">DROP</button>
+            </div>
+          </div>
         </div>
 
         <!-- HOME MENU -->
@@ -107,8 +127,10 @@
               EDIZIONE ROGUELIKE INFINITA // WINDOWS &amp; MAC
             </div>
             <h1 id="overlay-title">BOOHORROR</h1>
-            <div id="home-highscore" class="home-hs">
-              HIGH SCORE ATTUALE: 0 PT
+            <div class="home-meta-row">
+              <div id="home-player-badge" class="home-player">UBRIACONE: ???</div>
+              <div id="home-highscore" class="home-hs">HIGH SCORE ATTUALE: 0 PT</div>
+              <button id="replay-intro-btn" class="mini-btn" type="button">🎬 RIVEDI INTRO</button>
             </div>
             <p id="overlay-desc">
               Esplora una casa infestata
@@ -143,9 +165,25 @@
               </div>
             </div>
 
-            <button id="start-btn" class="primary-btn" type="button">
-              ENTRA NELLA CASA (NUOVA RUN)
-            </button>
+            <div class="diff-section">
+              <div class="diff-label">SCEGLI DIFFICOLTÀ</div>
+              <div class="diff-row">
+                <button class="diff-btn" data-diff="easy" type="button">FACILE</button>
+                <button class="diff-btn active" data-diff="normal" type="button">NORMALE</button>
+                <button class="diff-btn" data-diff="hard" type="button">DIFFICILE</button>
+                <button class="diff-btn locked" data-diff="hardcore" type="button">🔒 HARDCORE</button>
+              </div>
+              <div id="diff-desc" class="diff-desc"></div>
+            </div>
+
+            <div class="btn-row home-actions">
+              <button id="start-btn" class="primary-btn" type="button">
+                ENTRA NELLA CASA (NUOVA RUN)
+              </button>
+              <button id="home-settings-btn" class="secondary-btn" type="button">
+                ⚙️ IMPOSTAZIONI
+              </button>
+            </div>
 
             <div class="menu-controls">
               <span><strong>WASD</strong> Muoviti</span>
@@ -169,6 +207,9 @@
             <div class="btn-stack">
               <button id="resume-btn" class="primary-btn" type="button">
                 RIPRENDI RUN
+              </button>
+              <button id="pause-settings-btn" class="secondary-btn" type="button">
+                ⚙️ IMPOSTAZIONI
               </button>
               <button id="restart-btn" class="secondary-btn" type="button">
                 NUOVA RUN
@@ -210,6 +251,7 @@
           <div class="menu-box wide-box">
             <div class="retro-tag">RIEPILOGO RUN</div>
             <h2 id="end-title">RIEPILOGO</h2>
+            <div id="end-player-line" class="end-player-line"></div>
             <div id="end-score-big" class="end-score-big"></div>
 
             <div class="end-columns">
@@ -229,6 +271,119 @@
               </button>
               <button id="end-home-btn" class="secondary-btn" type="button">
                 TORNA ALLA HOME
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- FIRST-LAUNCH NICKNAME ONBOARDING -->
+        <div id="nick-overlay" class="modal-screen" style="display: none">
+          <div class="menu-box small-box">
+            <div class="retro-tag">PATENTE SCACCIAFANTASMI // PRIMO AVVIO</div>
+            <h2>CHI SEI, UBRIACONE?</h2>
+            <p class="sub-info">
+              Inserisci il tuo <strong>nickname</strong> da scacciafantasmi alcolizzato.
+              Restera' inciso per sempre sulla tua fedina etilica!
+            </p>
+            <input
+              id="nick-input"
+              class="nick-input"
+              type="text"
+              maxlength="18"
+              placeholder="Es. Zio Grappa"
+              autocomplete="off"
+            />
+            <div id="nick-error" class="nick-error"></div>
+            <div class="btn-row">
+              <button id="nick-random-btn" class="secondary-btn" type="button">🎲 CASUALE</button>
+              <button id="nick-confirm-btn" class="primary-btn gold-btn" type="button">CONFERMA</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- FIRST-LAUNCH RETRO VHS INTRO CUTSCENE -->
+        <div id="cutscene-overlay" class="modal-screen" style="display: none">
+          <div class="menu-box cutscene-box">
+            <div id="cutscene-stamp" class="retro-tag">VHS REC // 02:47</div>
+            <canvas id="cutscene-canvas"></canvas>
+            <p id="cutscene-text" class="cutscene-text"></p>
+            <div class="btn-row">
+              <button id="cutscene-skip-btn" class="secondary-btn" type="button">SALTA INTRO</button>
+              <button id="cutscene-next-btn" class="primary-btn gold-btn" type="button">AVANTI &gt;</button>
+            </div>
+          </div>
+        </div>
+        <!-- SETTINGS MODAL -->
+        <div id="settings-overlay" class="modal-screen" style="display: none">
+          <div class="menu-box wide-box settings-box">
+            <div class="retro-tag">CONFIGURAZIONE AUDIO / VIDEO / CONTROLLI</div>
+            <h2>IMPOSTAZIONI</h2>
+            <div id="pad-status" class="pad-status">🎮 Nessun controller rilevato</div>
+
+            <div class="settings-grid">
+              <div class="settings-section">
+                <h3>AUDIO &amp; VIDEO</h3>
+                <label class="slider-row">
+                  <span>Volume Audio</span>
+                  <input id="set-volume" type="range" min="0" max="100" value="75" />
+                  <strong id="set-volume-val">75%</strong>
+                </label>
+                <label class="slider-row">
+                  <span>Luminosita'</span>
+                  <input id="set-bright" type="range" min="60" max="160" value="105" />
+                  <strong id="set-bright-val">105%</strong>
+                </label>
+                <label class="slider-row">
+                  <span>Sensibilita' Mouse</span>
+                  <input id="set-mouse-sens" type="range" min="40" max="250" value="100" />
+                  <strong id="set-mouse-sens-val">1.00x</strong>
+                </label>
+                <label class="slider-row">
+                  <span>Sensibilita' Pad</span>
+                  <input id="set-pad-sens" type="range" min="40" max="250" value="115" />
+                  <strong id="set-pad-sens-val">1.15x</strong>
+                </label>
+                <label class="slider-row">
+                  <span>Sensibilita' Touch</span>
+                  <input id="set-touch-sens" type="range" min="40" max="250" value="100" />
+                  <strong id="set-touch-sens-val">1.00x</strong>
+                </label>
+                <label class="select-row">
+                  <span>Controlli Touch</span>
+                  <select id="set-touch-mode">
+                    <option value="auto">Auto (Mobile/Tablet)</option>
+                    <option value="on">Sempre Attivi</option>
+                    <option value="off">Disattivati</option>
+                  </select>
+                </label>
+                <label class="slider-row">
+                  <span>Effetto Ubriaco</span>
+                  <input id="set-drunk" type="range" min="0" max="150" value="100" />
+                  <strong id="set-drunk-val">100%</strong>
+                </label>
+                <label class="check-row">
+                  <span>Scanline CRT Retro</span>
+                  <input id="set-crt" type="checkbox" checked />
+                </label>
+              </div>
+
+              <div class="settings-section">
+                <h3>TASTI TASTIERA (CLICCA PER CAMBIARE)</h3>
+                <div id="key-binds-list" class="binds-list"></div>
+              </div>
+
+              <div class="settings-section">
+                <h3>CONTROLLER / PAD (STICK SX MUOVI · DX GIRA)</h3>
+                <div id="pad-binds-list" class="binds-list"></div>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button id="settings-reset-btn" class="secondary-btn danger-btn" type="button">
+                RIPRISTINA PREDEFINITI
+              </button>
+              <button id="settings-close-btn" class="primary-btn gold-btn" type="button">
+                SALVA &amp; CHIUDI
               </button>
             </div>
           </div>

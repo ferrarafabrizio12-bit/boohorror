@@ -52,6 +52,8 @@ export class RetroEngine {
       muzzleFlash,
       bobPhase,
       speedRatio,
+      brightness = 1.05,
+      crtScanlines = true,
     } = state;
 
     const map = level.map;
@@ -250,6 +252,10 @@ export class RetroEngine {
         tex = this.assets.sprites[item.type];
         scale = 0.44;
         zOffset = 0.34 + bob * 0.6;
+      } else if (item.kind === 'heal') {
+        tex = this.assets.sprites[item.type];
+        scale = item.type === 'heal_large' ? 0.58 : 0.48;
+        zOffset = 0.28 + bob;
       } else if (item.kind === 'relic') {
         tex = this.assets.sprites[RELICS[item.type].sprite];
         scale = 0.52;
@@ -446,8 +452,8 @@ export class RetroEngine {
       }
     }
 
-    // 5. Drunk Vision Post-Processor (Wave Warp + Double Vision + Chromatic Shift + Damage/Glitch)
-    this._applyDrunkAndHorrorPostFX(time, drunkVisual, isOverpower, damageFlash, screechGlitch);
+    // 5. Drunk Vision Post-Processor (Wave Warp + Double Vision + Chromatic Shift + Damage/Glitch + Brightness)
+    this._applyDrunkAndHorrorPostFX(time, drunkVisual, isOverpower, damageFlash, screechGlitch, brightness, crtScanlines);
 
     // 6. Draw First-Person Hands / Weapon / Bottle Chug onto canvas
     this._drawFirstPersonOverlay(
@@ -463,7 +469,7 @@ export class RetroEngine {
     );
   }
 
-  _applyDrunkAndHorrorPostFX(time, drunk, isOverpower, damageFlash, screechGlitch) {
+  _applyDrunkAndHorrorPostFX(time, drunk, isOverpower, damageFlash, screechGlitch, brightness = 1.05, crtScanlines = true) {
     const src = this.buf32;
     const dst = this.post32;
 
@@ -476,7 +482,8 @@ export class RetroEngine {
 
     for (let y = 0; y < RENDER_H; y++) {
       const rowOff = y * RENDER_W;
-      const scanDim = (y & 1) === 1 ? 0.91 : 1.0;
+      const scanDim = crtScanlines && (y & 1) === 1 ? 0.91 : 1.0;
+      const rowBright = brightness * scanDim;
 
       // Scanline wave distortion when drunk + glitch tear during ghost screech
       let waveX = wobbleAmp > 0.1 ? Math.round(Math.sin(y * 0.085 + time * 5.2) * wobbleAmp) : 0;
@@ -515,11 +522,11 @@ export class RetroEngine {
           b = Math.floor(b * (1 - dblMix) + db * dblMix);
         }
 
-        // CRT scanline + subtle VHS grain
-        if (scanDim < 1.0) {
-          r = Math.floor(r * scanDim);
-          g = Math.floor(g * scanDim);
-          b = Math.floor(b * scanDim);
+        // Brightness + CRT scanline
+        if (rowBright !== 1.0) {
+          r = Math.min(255, Math.floor(r * rowBright));
+          g = Math.min(255, Math.floor(g * rowBright));
+          b = Math.min(255, Math.floor(b * rowBright));
         }
 
         // Damage red vignette flash

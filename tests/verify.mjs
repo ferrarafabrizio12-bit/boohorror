@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 
-import { generateLevel, BOTTLES, WEAPONS, AMMO_PACKS, RELICS } from '../src/maps.js';
+import { generateLevel, BOTTLES, DIFFICULTIES, WEAPONS, AMMO_PACKS, HEAL_ITEMS, RELICS } from '../src/maps.js';
 import { createAssets } from '../src/textures.js';
+import { DEFAULT_SETTINGS, formatKeyCode, formatPadButton } from '../src/settings.js';
 
 const require = createRequire(import.meta.url);
 const { createGameServer } = require('../server.js');
@@ -30,12 +31,22 @@ for (const w of Object.keys(WEAPONS)) {
   if (w !== 'fists') assert.ok(assets.sprites[`weapon_${w}`], `Weapon sprite ${w} missing`);
 }
 for (const a of Object.keys(AMMO_PACKS)) assert.ok(assets.sprites[a], `Ammo sprite ${a} missing`);
+for (const h of Object.keys(HEAL_ITEMS)) assert.ok(assets.sprites[h], `Heal sprite ${h} missing`);
 for (const r of Object.values(RELICS)) assert.ok(assets.sprites[r.sprite], `Relic sprite ${r.sprite} missing`);
 
-// 2. Roguelike procedural map reachability across 20 runs (floors 1..10)
-for (let f = 1; f <= 10; f++) {
-  for (let run = 0; run < 2; run++) {
-    const lv = generateLevel(f);
+// 2. Roguelike procedural map reachability across difficulties & floors
+for (const diffId of Object.keys(DIFFICULTIES)) {
+  assert.ok(DIFFICULTIES[diffId].scoreMult > 0);
+}
+assert.equal(DIFFICULTIES.hardcore.regenRate, 0);
+assert.equal(DEFAULT_SETTINGS.touchControls, 'auto');
+assert.equal(DEFAULT_SETTINGS.touchSens, 1.0);
+assert.equal(formatKeyCode(DEFAULT_SETTINGS.keyBinds.moveFwd), 'W');
+assert.equal(formatPadButton(DEFAULT_SETTINGS.padBinds.attack), 'RT / R2');
+
+for (let f = 1; f <= 8; f++) {
+  for (const diffId of ['easy', 'normal', 'hard', 'hardcore']) {
+    const lv = generateLevel(f, diffId);
     const sx = Math.floor(lv.playerStart.x);
     const sy = Math.floor(lv.playerStart.y);
     const visNorm = new Set([`${sx},${sy}`]);

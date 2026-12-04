@@ -57,6 +57,16 @@ Sei un ubriacone intrappolato in una casa infestata infinita generata procedural
    ```
    *(Se hai già Node.js o Python3 ma non vuoi installare Electron, `PLAY_MAC.command` avvia automaticamente il gioco nel browser.)*
 
+### Su Smartphone e Tablet (iOS / Android — Touch o Controller Bluetooth)
+1. Avvia il server sulla tua rete Wi-Fi locale dal PC/Mac:
+   ```bash
+   node server.js --lan --port=4747
+   ```
+2. Apri `http://<IP-DEL-TUO-PC>:4747/` su **Safari (iOS)** o **Chrome/Firefox (Android)**.
+   - **Controlli Touch**: joystick virtuale a sinistra per muoverti, trascina il dito a destra per guardare, pulsanti dedicati per Sparare, Bere, Aprire Porte/Segreti, Cambiare/Droppare Arma.
+   - **Controller Bluetooth**: collega un pad Xbox / DualSense / PS4 e gioca subito (puoi rimappare i pulsanti in **Impostazioni**).
+   - Compatibile con **Chrome, Safari, Firefox ed Edge** (desktop e mobile).
+
 ---
 
 ## Comandi di Gioco

@@ -4,6 +4,8 @@ import { createAssets, rgba } from './textures.js';
 import {
   AMMO_PACKS,
   BOTTLES,
+  DIFFICULTIES,
+  HEAL_ITEMS,
   RARITY_INFO,
   RELICS,
   WEAPONS,
@@ -11,8 +13,32 @@ import {
 } from './maps.js';
 import { RetroEngine } from './engine.js';
 import { SoundEngine } from './audio.js';
+import { CutscenePlayer } from './cutscene.js';
+import {
+  KEY_ACTION_LABELS,
+  PAD_ACTION_LABELS,
+  cloneDefaults,
+  formatKeyCode,
+  formatPadButton,
+  loadSettings,
+  saveSettings,
+} from './settings.js';
 
 const HIGHSCORE_KEY = 'bohorror_highscore_v1';
+const HARDCORE_UNLOCK_KEY = 'bohorror_hardcore_unlocked_v1';
+const NICKNAME_KEY = 'bohorror_nickname_v1';
+const INTRO_SEEN_KEY = 'bohorror_intro_seen_v1';
+
+const RANDOM_NICKS = [
+  'Zio Grappa',
+  'Padre Negroni',
+  'Sbronzo Van Helsing',
+  'Er Bottigliaro',
+  'Bacco Spaccaspettri',
+  'Don Sambuca',
+  'Capitan Barolo',
+  'Fegato d\'Acciaio',
+];
 
 export class BohorrorGame {
   constructor(dom) {
@@ -20,8 +46,13 @@ export class BohorrorGame {
     this.assets = createAssets();
     this.engine = new RetroEngine(dom.canvas, this.assets);
     this.audio = new SoundEngine();
+    this.cutscene = new CutscenePlayer(dom, this.audio, () => this._finishIntroCutscene());
 
-    this.state = 'menu'; // 'menu' | 'playing' | 'paused' | 'exit_choice' | 'gameover' | 'victory'
+    this.state = 'menu'; // 'nickname' | 'cutscene' | 'menu' | 'playing' | 'paused' | 'exit_choice' | 'gameover' | 'victory'
+    this.nickname = this._loadNickname();
+    this.introSeen = this._loadIntroSeen();
+    this.difficultyId = 'normal';
+    this.hardcoreUnlocked = this._loadHardcoreUnlocked();
     this.floorNum = 1;
     this.level = null;
 
@@ -68,6 +99,9 @@ export class BohorrorGame {
       bobPhase: 0,
       stepAccum: 0,
       hiccupTimer: 4,
+      timeSinceHit: 0,
+      isRegenerating: false,
+      fullHpHintCd: 0,
     };
 
     this.collectedRelics = [];
@@ -85,12 +119,315 @@ export class BohorrorGame {
 
     this.keys = new Set();
     this.firingHeld = false;
+    this.padAttackHeld = false;
+    this.touchAttackHeld = false;
+    this.padMoveX = 0;
+    this.padMoveY = 0;
+    this.padTurn = 0;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.prevPadButtons = [];
+    this.padConnectedName = '';
+    this.rebinding = null;
+    this.settingsReturnState = 'menu';
+    this.settings = loadSettings();
+    this.audio.setVolume(this.settings.volume);
     this.pointerLocked = false;
     this.ignoreLockPause = false;
     this.lastTs = 0;
 
     this._bindInput();
+    this._bindTouchControls();
+    this._applyVisualSettings();
     this._syncHomeHighScore();
+    this._syncDifficultyUI();
+    this._initFirstLaunchFlow();
+  }
+
+  isTouchActive() {
+    const mode = this.settings.touchControls || 'auto';
+    if (mode === 'on') return true;
+    if (mode === 'off') return false;
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || coarse;
+  }
+
+  _applyVisualSettings() {
+    if (this.dom.crtScanlinesEl) {
+      this.dom.crtScanlinesEl.style.display = this.settings.crtScanlines ? 'block' : 'none';
+    }
+    const showTouch = this.isTouchActive();
+    if (this.dom.touchControls) {
+      this.dom.touchControls.style.display = showTouch ? 'block' : 'none';
+    }
+    if (this.dom.lockHint) {
+      this.dom.lockHint.style.display = this.state === 'playing' && !this.pointerLocked && !showTouch ? 'block' : 'none';
+    }
+  }
+
+  openSettings(fromState) {
+    this.settingsReturnState = fromState || (this.state === 'paused' ? 'paused' : 'menu');
+    this.rebinding = null;
+    this.state = 'settings';
+    if (this.settingsReturnState === 'paused') {
+      this.dom.pauseOverlay.style.display = 'none';
+    } else {
+      this.dom.overlay.style.display = 'none';
+    }
+    this._renderSettingsUI();
+    this.dom.settingsOverlay.style.display = 'flex';
+  }
+
+  closeSettings() {
+    this.rebinding = null;
+    saveSettings(this.settings);
+    this.dom.settingsOverlay.style.display = 'none';
+    if (this.settingsReturnState === 'paused') {
+      this.state = 'paused';
+      this.dom.pauseOverlay.style.display = 'flex';
+    } else {
+      this.state = 'menu';
+      this.dom.overlay.style.display = 'flex';
+    }
+  }
+
+  resetSettings() {
+    this.rebinding = null;
+    this.settings = cloneDefaults();
+    saveSettings(this.settings);
+    this.audio.setVolume(this.settings.volume);
+    this._applyVisualSettings();
+    this._renderSettingsUI();
+  }
+
+  startRebind(type, action) {
+    this.rebinding = { type, action };
+    this._renderSettingsUI();
+  }
+
+  _renderSettingsUI() {
+    if (!this.dom.setVolume) return;
+    const s = this.settings;
+    this.dom.setVolume.value = String(Math.round(s.volume * 100));
+    this.dom.setVolumeVal.textContent = `${Math.round(s.volume * 100)}%`;
+
+    this.dom.setBright.value = String(Math.round(s.brightness * 100));
+    this.dom.setBrightVal.textContent = `${Math.round(s.brightness * 100)}%`;
+
+    this.dom.setMouseSens.value = String(Math.round(s.mouseSens * 100));
+    this.dom.setMouseSensVal.textContent = `${s.mouseSens.toFixed(2)}x`;
+
+    this.dom.setPadSens.value = String(Math.round(s.padSens * 100));
+    this.dom.setPadSensVal.textContent = `${s.padSens.toFixed(2)}x`;
+
+    if (this.dom.setTouchSens) {
+      this.dom.setTouchSens.value = String(Math.round(s.touchSens * 100));
+      this.dom.setTouchSensVal.textContent = `${s.touchSens.toFixed(2)}x`;
+    }
+    if (this.dom.setTouchMode) {
+      this.dom.setTouchMode.value = s.touchControls || 'auto';
+    }
+
+    this.dom.setDrunk.value = String(Math.round(s.drunkIntensity * 100));
+    this.dom.setDrunkVal.textContent = `${Math.round(s.drunkIntensity * 100)}%`;
+
+    this.dom.setCrt.checked = !!s.crtScanlines;
+
+    this._updatePadStatusUI();
+
+    this.dom.keyBindsList.innerHTML = '';
+    for (const item of KEY_ACTION_LABELS) {
+      const row = document.createElement('div');
+      row.className = 'bind-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = this.rebinding?.type === 'key' && this.rebinding.action === item.id;
+      btn.className = `bind-btn${active ? ' listening' : ''}`;
+      btn.textContent = active ? 'PREMI TASTO...' : formatKeyCode(s.keyBinds[item.id]);
+      btn.addEventListener('click', () => this.startRebind('key', item.id));
+      row.append(lbl, btn);
+      this.dom.keyBindsList.appendChild(row);
+    }
+
+    this.dom.padBindsList.innerHTML = '';
+    for (const item of PAD_ACTION_LABELS) {
+      const row = document.createElement('div');
+      row.className = 'bind-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = this.rebinding?.type === 'pad' && this.rebinding.action === item.id;
+      btn.className = `bind-btn${active ? ' listening' : ''}`;
+      btn.textContent = active ? 'PREMI PAD...' : formatPadButton(s.padBinds[item.id]);
+      btn.addEventListener('click', () => this.startRebind('pad', item.id));
+      row.append(lbl, btn);
+      this.dom.padBindsList.appendChild(row);
+    }
+  }
+
+  _updatePadStatusUI() {
+    if (!this.dom.padStatus) return;
+    if (this.padConnectedName) {
+      this.dom.padStatus.textContent = `🎮 Controller connesso: ${this.padConnectedName}`;
+      this.dom.padStatus.style.color = '#50ff78';
+    } else {
+      this.dom.padStatus.textContent = '🎮 Nessun controller rilevato (premi un tasto sul pad per attivarlo)';
+      this.dom.padStatus.style.color = '#bfb0a6';
+    }
+  }
+
+  _loadNickname() {
+    try {
+      const n = localStorage.getItem(NICKNAME_KEY);
+      return n && n.trim().length >= 2 ? n.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  _saveNickname(nick) {
+    this.nickname = nick;
+    try {
+      localStorage.setItem(NICKNAME_KEY, nick);
+    } catch {}
+    this._syncNicknameUI();
+  }
+
+  _loadIntroSeen() {
+    try {
+      return localStorage.getItem(INTRO_SEEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  _markIntroSeen() {
+    this.introSeen = true;
+    try {
+      localStorage.setItem(INTRO_SEEN_KEY, '1');
+    } catch {}
+  }
+
+  _syncNicknameUI() {
+    if (this.dom.homePlayerBadge) {
+      this.dom.homePlayerBadge.textContent = `UBRIACONE: ${this.nickname || 'SCONOSCIUTO'}`;
+    }
+  }
+
+  _initFirstLaunchFlow() {
+    this._syncNicknameUI();
+    if (!this.nickname) {
+      this.state = 'nickname';
+      this.dom.overlay.style.display = 'none';
+      this.dom.nickOverlay.style.display = 'flex';
+      setTimeout(() => this.dom.nickInput && this.dom.nickInput.focus(), 50);
+      return;
+    }
+    if (!this.introSeen) {
+      this.playIntroCutscene();
+    }
+  }
+
+  pickRandomNickname() {
+    const pick = RANDOM_NICKS[Math.floor(Math.random() * RANDOM_NICKS.length)];
+    if (this.dom.nickInput) {
+      this.dom.nickInput.value = pick;
+      this.dom.nickError.textContent = '';
+    }
+  }
+
+  confirmNickname() {
+    const raw = (this.dom.nickInput?.value || '').trim().replace(/\s+/g, ' ');
+    if (raw.length < 2) {
+      if (this.dom.nickError) {
+        this.dom.nickError.textContent = 'Inserisci almeno 2 caratteri (oppure premi Casuale)!';
+      }
+      return;
+    }
+    this.audio.init();
+    this._saveNickname(raw.slice(0, 18));
+    this.dom.nickOverlay.style.display = 'none';
+
+    if (!this.introSeen) {
+      this.playIntroCutscene();
+    } else {
+      this.state = 'menu';
+      this.dom.overlay.style.display = 'flex';
+    }
+  }
+
+  playIntroCutscene() {
+    this.audio.init();
+    this.state = 'cutscene';
+    this.dom.overlay.style.display = 'none';
+    this.cutscene.start(this.nickname || 'Zio Grappa');
+  }
+
+  _finishIntroCutscene() {
+    this._markIntroSeen();
+    this.state = 'menu';
+    this.dom.overlay.style.display = 'flex';
+  }
+
+  _getDifficulty() {
+    return DIFFICULTIES[this.difficultyId] || DIFFICULTIES.normal;
+  }
+
+  _loadHardcoreUnlocked() {
+    try {
+      return localStorage.getItem(HARDCORE_UNLOCK_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  _unlockHardcore() {
+    if (this.hardcoreUnlocked) return false;
+    this.hardcoreUnlocked = true;
+    try {
+      localStorage.setItem(HARDCORE_UNLOCK_KEY, '1');
+    } catch {}
+    this._syncDifficultyUI();
+    return true;
+  }
+
+  selectDifficulty(id) {
+    if (!DIFFICULTIES[id]) return;
+    if (id === 'hardcore' && !this.hardcoreUnlocked) {
+      if (this.dom.diffDesc) {
+        this.dom.diffDesc.textContent =
+          'BLOCCATA! Esci vivo dalla casa in modalità DIFFICILE almeno una volta per sbloccare HARDCORE.';
+        this.dom.diffDesc.style.color = '#ff4b5c';
+      }
+      return;
+    }
+    this.difficultyId = id;
+    this._syncDifficultyUI();
+  }
+
+  _syncDifficultyUI() {
+    if (!this.dom.diffBtns) return;
+    const diff = this._getDifficulty();
+    this.dom.diffBtns.forEach((btn) => {
+      const id = btn.dataset.diff;
+      const locked = id === 'hardcore' && !this.hardcoreUnlocked;
+      btn.classList.toggle('active', id === this.difficultyId);
+      btn.classList.toggle('locked', locked);
+      if (id === 'hardcore') {
+        btn.textContent = locked ? '🔒 HARDCORE' : 'HARDCORE';
+      }
+    });
+    if (this.dom.diffDesc) {
+      this.dom.diffDesc.textContent = diff.desc;
+      this.dom.diffDesc.style.color = diff.color;
+    }
+  }
+
+  _scaleScore(basePts) {
+    return Math.round(basePts * this._getDifficulty().scoreMult);
   }
 
   _emptyBreakdown() {
@@ -140,7 +477,50 @@ export class BohorrorGame {
     window.addEventListener('keydown', (e) => {
       const code = e.code;
 
-      if (code === 'Escape' || code === 'KeyP') {
+      if (this.state === 'nickname') {
+        if (code === 'Enter') {
+          e.preventDefault();
+          this.confirmNickname();
+        }
+        return;
+      }
+
+      if (this.state === 'cutscene') {
+        if (code === 'Space' || code === 'Enter') {
+          e.preventDefault();
+          this.cutscene.advance();
+        } else if (code === 'Escape') {
+          e.preventDefault();
+          this.cutscene.skip();
+        }
+        return;
+      }
+
+      if (this.state === 'settings') {
+        if (this.rebinding) {
+          e.preventDefault();
+          if (code === 'Escape') {
+            this.rebinding = null;
+            this._renderSettingsUI();
+            return;
+          }
+          if (this.rebinding.type === 'key') {
+            this.settings.keyBinds[this.rebinding.action] = code;
+            this.rebinding = null;
+            saveSettings(this.settings);
+            this._renderSettingsUI();
+          }
+          return;
+        }
+        if (code === 'Escape') {
+          e.preventDefault();
+          this.closeSettings();
+        }
+        return;
+      }
+
+      const kb = this.settings.keyBinds;
+      if (code === kb.pause || code === 'Escape' || (code === 'KeyP' && !Object.values(kb).includes('KeyP'))) {
         if (this.state === 'playing') {
           e.preventDefault();
           this.pauseGame();
@@ -160,19 +540,19 @@ export class BohorrorGame {
       else if (code === 'Digit2') this.useBottleSlot(1);
       else if (code === 'Digit3') this.useBottleSlot(2);
       else if (code === 'Digit4') this.useBottleSlot(3);
-      else if (code === 'KeyF') this.useBottleSlot(this.player.selectedSlot);
       else if (code === 'KeyZ') this.selectWeaponSlot(0);
       else if (code === 'KeyX') this.selectWeaponSlot(1);
       else if (code === 'KeyC') this.selectWeaponSlot(2);
       else if (code === 'KeyV') this.selectWeaponSlot(3);
-      else if (code === 'Tab' || code === 'KeyR') {
+      else if (code === kb.drink) this.useBottleSlot(this.player.selectedSlot);
+      else if (code === kb.cycleWeapon || (code === 'KeyR' && !Object.values(kb).includes('KeyR'))) {
         e.preventDefault();
         this.cycleWeapon();
-      } else if (code === 'KeyG') {
+      } else if (code === kb.dropWeapon) {
         this.dropActiveWeapon();
-      } else if (code === 'KeyE') {
+      } else if (code === kb.interact) {
         this.tryInteractDoor();
-      } else if (code === 'Space') {
+      } else if (code === kb.attack) {
         e.preventDefault();
         this.firingHeld = true;
         this.tryAttack();
@@ -183,20 +563,41 @@ export class BohorrorGame {
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
-      if (e.code === 'Space') this.firingHeld = false;
+      if (e.code === this.settings.keyBinds.attack || e.code === 'Space') this.firingHeld = false;
     });
 
     this.dom.canvas.addEventListener('mousedown', (e) => {
       if (this.state !== 'playing') return;
       this.audio.init();
+      if (this.isTouchActive()) return;
       if (e.button === 0) {
         if (!this.pointerLocked && this.dom.canvas.requestPointerLock) {
-          this.dom.canvas.requestPointerLock();
+          try {
+            const p = this.dom.canvas.requestPointerLock();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
         }
         this.firingHeld = true;
         this.tryAttack();
       }
     });
+
+    window.addEventListener('gamepadconnected', (e) => {
+      if (e.gamepad) {
+        this.padConnectedName = e.gamepad.id.slice(0, 38);
+        this._updatePadStatusUI();
+      }
+    });
+
+    window.addEventListener('gamepaddisconnected', () => {
+      this.padConnectedName = '';
+      this._updatePadStatusUI();
+    });
+
+    // Ensure iOS Safari / Android Chrome unlock Web Audio on first touch
+    document.addEventListener('touchstart', () => {
+      this.audio.init();
+    }, { passive: true });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.firingHeld = false;
@@ -218,8 +619,8 @@ export class BohorrorGame {
 
     document.addEventListener('pointerlockchange', () => {
       const wasLocked = this.pointerLocked;
-      this.pointerLocked = document.pointerLockElement === this.dom.canvas;
-      this.dom.lockHint.style.display = this.state === 'playing' && !this.pointerLocked ? 'block' : 'none';
+      this.pointerLocked = (document.pointerLockElement || document.mozPointerLockElement || document.webkitPointerLockElement) === this.dom.canvas;
+      this.dom.lockHint.style.display = this.state === 'playing' && !this.pointerLocked && !this.isTouchActive() ? 'block' : 'none';
 
       // When user presses ESC while pointer-locked, browser exits pointer lock: open Pause menu!
       if (wasLocked && !this.pointerLocked && this.state === 'playing' && !this.ignoreLockPause) {
@@ -230,10 +631,141 @@ export class BohorrorGame {
 
     document.addEventListener('mousemove', (e) => {
       if (this.state === 'playing' && this.pointerLocked) {
-        const swaySens = 0.0024 * (1 + this.player.drunkVisual * 0.25);
+        const effectiveDrunk = this.player.drunkVisual * this.settings.drunkIntensity;
+        const swaySens = 0.0024 * this.settings.mouseSens * (1 + effectiveDrunk * 0.25);
         this.player.dir += e.movementX * swaySens;
       }
     });
+  }
+
+  _bindTouchControls() {
+    const joyBase = this.dom.touchJoyBase;
+    const joyKnob = this.dom.touchJoyKnob;
+    const lookZone = this.dom.touchLookZone;
+    if (!joyBase || !lookZone) return;
+
+    let joyId = null;
+    let lookId = null;
+    let lastLookX = 0;
+
+    const updateJoy = (clientX, clientY) => {
+      const rect = joyBase.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width * 0.38;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      if (joyKnob) {
+        joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      }
+      this.touchMoveX = dx / maxR;
+      this.touchMoveY = dy / maxR;
+    };
+
+    const resetJoy = () => {
+      joyId = null;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      if (joyKnob) joyKnob.style.transform = 'translate(0px, 0px)';
+    };
+
+    joyBase.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      this.audio.init();
+      if (joyId === null && e.changedTouches.length > 0) {
+        const t = e.changedTouches[0];
+        joyId = t.identifier;
+        updateJoy(t.clientX, t.clientY);
+      }
+    }, { passive: false });
+
+    joyBase.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyId) updateJoy(t.clientX, t.clientY);
+      }
+    }, { passive: false });
+
+    const onJoyEnd = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyId) resetJoy();
+      }
+    };
+    joyBase.addEventListener('touchend', onJoyEnd);
+    joyBase.addEventListener('touchcancel', onJoyEnd);
+
+    lookZone.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      this.audio.init();
+      if (lookId === null && e.changedTouches.length > 0) {
+        const t = e.changedTouches[0];
+        lookId = t.identifier;
+        lastLookX = t.clientX;
+      }
+    }, { passive: false });
+
+    lookZone.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (this.state !== 'playing') return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === lookId) {
+          const dx = t.clientX - lastLookX;
+          lastLookX = t.clientX;
+          this.player.dir += dx * 0.0055 * (this.settings.touchSens || 1.0);
+        }
+      }
+    }, { passive: false });
+
+    const onLookEnd = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === lookId) lookId = null;
+      }
+    };
+    lookZone.addEventListener('touchend', onLookEnd);
+    lookZone.addEventListener('touchcancel', onLookEnd);
+
+    // Touch action buttons
+    const bindBtn = (el, onDown, onUp) => {
+      if (!el) return;
+      el.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.audio.init();
+        el.classList.add('pressed');
+        if (this.state === 'playing') onDown();
+      }, { passive: false });
+      const endFn = (e) => {
+        e.preventDefault();
+        el.classList.remove('pressed');
+        if (onUp) onUp();
+      };
+      el.addEventListener('touchend', endFn);
+      el.addEventListener('touchcancel', endFn);
+      // Mouse fallback when testing touch UI on desktop
+      el.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        if (this.state === 'playing') onDown();
+      });
+      if (onUp) {
+        el.addEventListener('mouseup', onUp);
+      }
+    };
+
+    bindBtn(this.dom.tbtnAttack, () => {
+      this.touchAttackHeld = true;
+      this.tryAttack();
+    }, () => {
+      this.touchAttackHeld = false;
+    });
+    bindBtn(this.dom.tbtnDrink, () => this.useBottleSlot(this.player.selectedSlot));
+    bindBtn(this.dom.tbtnInteract, () => this.tryInteractDoor());
+    bindBtn(this.dom.tbtnWeapon, () => this.cycleWeapon());
+    bindBtn(this.dom.tbtnDrop, () => this.dropActiveWeapon());
   }
 
   _releasePointer() {
@@ -250,6 +782,7 @@ export class BohorrorGame {
 
   startNewGame() {
     this.audio.init();
+    const diff = this._getDifficulty();
     this.floorNum = 1;
     this.score = 0;
     this.comboCount = 0;
@@ -257,12 +790,16 @@ export class BohorrorGame {
     this.collectedRelics = [];
     this.scoreBreakdown = this._emptyBreakdown();
 
-    this.player.hp = 100;
+    this.player.maxHp = diff.maxHp;
+    this.player.hp = diff.maxHp;
+    this.player.timeSinceHit = 0;
+    this.player.isRegenerating = false;
+    this.player.fullHpHintCd = 0;
     this.player.bac = 0;
     this.player.drunkVisual = 0;
     this.player.overpower = false;
     this.player.hangoverTimer = 0;
-    this.player.inventory = ['whisky', null, null, null];
+    this.player.inventory = [diff.starterBottle, null, null, null];
     this.player.selectedSlot = 0;
     this.player.weapons = ['fists', null, null, null];
     this.player.activeWeaponSlot = 0;
@@ -278,8 +815,8 @@ export class BohorrorGame {
     this.dom.exitOverlay.style.display = 'none';
     this.dom.endOverlay.style.display = 'none';
     this.dom.hud.style.display = 'flex';
-    this.dom.lockHint.style.display = this.pointerLocked ? 'none' : 'block';
-    this._showBanner('PIANO 1: CERCA ALCOL, ARMI E SEGRETI!', '#ffd73b', 3.4);
+    this._applyVisualSettings();
+    this._showBanner(`PIANO 1 [${diff.name}]: CERCA ALCOL, ARMI E SEGRETI!`, diff.color, 3.4);
   }
 
   pauseGame() {
@@ -289,7 +826,7 @@ export class BohorrorGame {
     this.keys.clear();
     this._releasePointer();
     this.dom.canvas.style.transform = 'none';
-    this.dom.pauseScore.textContent = `Score attuale: ${this.score} PT  |  Piano ${this.floorNum}`;
+    this.dom.pauseScore.textContent = `${this.nickname || 'Ubriacone'}  |  Score: ${this.score} PT  |  Piano ${this.floorNum}`;
     this.dom.pauseOverlay.style.display = 'flex';
   }
 
@@ -321,7 +858,7 @@ export class BohorrorGame {
 
   loadLevel(floorNum) {
     this.floorNum = floorNum;
-    this.level = generateLevel(floorNum);
+    this.level = generateLevel(floorNum, this.difficultyId);
     this.player.x = this.level.playerStart.x;
     this.player.y = this.level.playerStart.y;
     this.player.dir = this.level.playerStart.dir;
@@ -334,7 +871,7 @@ export class BohorrorGame {
 
   continueToNextFloor() {
     this.audio.playLevelClear();
-    const clearBonus = 300 * this.floorNum;
+    const clearBonus = this._scaleScore(300 * this.floorNum);
     this.score += clearBonus;
     this.scoreBreakdown.floorClearScore += clearBonus;
     this.player.hp = Math.min(this.player.maxHp, this.player.hp + 25);
@@ -347,7 +884,7 @@ export class BohorrorGame {
 
   escapeHouse() {
     this.audio.playLevelClear();
-    const escapeBonus = 450 * this.floorNum;
+    const escapeBonus = this._scaleScore(450 * this.floorNum);
     this.score += escapeBonus;
     this.scoreBreakdown.escapeBonus += escapeBonus;
     this.dom.exitOverlay.style.display = 'none';
@@ -360,6 +897,8 @@ export class BohorrorGame {
       const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
       this.lastTs = ts;
 
+      this._pollGamepad();
+
       if (this.state === 'playing') {
         this._update(dt);
         this._render();
@@ -369,6 +908,116 @@ export class BohorrorGame {
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+  }
+
+  _pollGamepad() {
+    if (!navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    let pad = null;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i].connected) {
+        pad = pads[i];
+        break;
+      }
+    }
+    if (!pad) {
+      if (this.padConnectedName) {
+        this.padConnectedName = '';
+        this._updatePadStatusUI();
+      }
+      this.padMoveX = 0;
+      this.padMoveY = 0;
+      this.padTurn = 0;
+      this.padAttackHeld = false;
+      this.prevPadButtons = [];
+      return;
+    }
+
+    if (this.padConnectedName !== pad.id) {
+      this.padConnectedName = pad.id.slice(0, 38);
+      this._updatePadStatusUI();
+    }
+
+    const buttons = pad.buttons.map((b) => Boolean(b.pressed || b.value > 0.55));
+    const justPressed = (idx) => idx !== undefined && buttons[idx] && !this.prevPadButtons[idx];
+
+    // Listen for controller button during rebind
+    if (this.state === 'settings' && this.rebinding?.type === 'pad') {
+      for (let i = 0; i < buttons.length; i++) {
+        if (buttons[i] && !this.prevPadButtons[i]) {
+          this.settings.padBinds[this.rebinding.action] = i;
+          this.rebinding = null;
+          saveSettings(this.settings);
+          this._renderSettingsUI();
+          break;
+        }
+      }
+      this.prevPadButtons = buttons;
+      return;
+    }
+
+    const pb = this.settings.padBinds;
+    if (this.state === 'paused' && justPressed(pb.pause)) {
+      this.resumeGame();
+      this.prevPadButtons = buttons;
+      return;
+    }
+
+    if (this.state === 'playing') {
+      if (justPressed(pb.pause)) {
+        this.pauseGame();
+        this.prevPadButtons = buttons;
+        return;
+      }
+
+      const dead = (v, thr = 0.18) => (Math.abs(v) < thr ? 0 : (v - Math.sign(v) * thr) / (1 - thr));
+      this.padMoveX = dead(pad.axes[0] || 0);
+      this.padMoveY = dead(pad.axes[1] || 0);
+      this.padTurn = dead(pad.axes[2] || 0, 0.16);
+
+      this.padAttackHeld = Boolean(buttons[pb.attack]);
+      if (justPressed(pb.attack)) {
+        this.audio.init();
+        this.tryAttack();
+      }
+      if (justPressed(pb.drink)) this.useBottleSlot(this.player.selectedSlot);
+      if (justPressed(pb.interact)) this.tryInteractDoor();
+      if (justPressed(pb.cycleWeapon)) this.cycleWeapon();
+      if (justPressed(pb.dropWeapon)) this.dropActiveWeapon();
+      if (justPressed(pb.nextBottle)) {
+        this.player.selectedSlot = (this.player.selectedSlot + 1) % 4;
+        this._updateHud();
+      }
+      if (justPressed(pb.prevBottle)) {
+        this.player.selectedSlot = (this.player.selectedSlot + 3) % 4;
+        this._updateHud();
+      }
+    } else {
+      this.padMoveX = 0;
+      this.padMoveY = 0;
+      this.padTurn = 0;
+      this.padAttackHeld = false;
+    }
+
+    this.prevPadButtons = buttons;
+  }
+
+  _rumble(durationMs = 80, weak = 0.25, strong = 0.2) {
+    if (!navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (p && p.connected && p.vibrationActuator?.playEffect) {
+        try {
+          p.vibrationActuator.playEffect('dual-rumble', {
+            duration: durationMs,
+            weakMagnitude: weak,
+            strongMagnitude: strong,
+          });
+        } catch {}
+        break;
+      }
+    }
   }
 
   _showBanner(text, color = '#ffd73b', duration = 2.2) {
@@ -470,9 +1119,10 @@ export class BohorrorGame {
     this.player.lastDrankId = bottleId;
 
     // Score for drinking alcohol!
-    this.score += b.score;
+    const pts = this._scaleScore(b.score);
+    this.score += pts;
     this.scoreBreakdown.alcoholCount += 1;
-    this.scoreBreakdown.alcoholScore += b.score;
+    this.scoreBreakdown.alcoholScore += pts;
 
     if (b.instantOp || this.player.bac >= 60) {
       this.player.overpower = true;
@@ -482,18 +1132,19 @@ export class BohorrorGame {
     this.audio.playDrink(triggeredOp);
 
     if (triggeredOp) {
-      this._showBanner(`MODALITÀ OVERPOWER!! (+${b.score} PT)`, '#ffd73b', 3.0);
+      this._showBanner(`MODALITÀ OVERPOWER!! (+${pts} PT)`, '#ffd73b', 3.0);
       this.screenShake = 0.45;
     } else {
-      this._showBanner(`${b.name.toUpperCase()}: ${b.tag} (+${b.score} PT)`, b.color, 2.2);
+      this._showBanner(`${b.name.toUpperCase()}: ${b.tag} (+${pts} PT)`, b.color, 2.2);
     }
   }
 
   _getStats() {
     const p = this.player;
+    const diff = this._getDifficulty();
     let atk = 11;
     let spd = 2.85;
-    let vis = 5.4;
+    let vis = Math.max(3.4, 5.4 + diff.visOffset);
     let def = 0;
     let xray = false;
     let cdMult = 1.0;
@@ -750,7 +1401,7 @@ export class BohorrorGame {
     const isFist = weaponId === 'fists';
     const opBonus = isFist && this.player.overpower ? 90 : 0;
     const comboBonus = this.comboCount > 1 ? this.comboCount * 45 : 0;
-    const pts = g.score + wDef.killBonus + opBonus + comboBonus;
+    const pts = this._scaleScore(g.score + wDef.killBonus + opBonus + comboBonus);
 
     this.score += pts;
     if (isFist) {
@@ -820,7 +1471,19 @@ export class BohorrorGame {
     if (p.swingAnim > 0) p.swingAnim = Math.max(0, p.swingAnim - dt * 5.2);
     if (p.muzzleFlash > 0) p.muzzleFlash = Math.max(0, p.muzzleFlash - dt * 11);
     if (p.drinkAnim > 0) p.drinkAnim = Math.max(0, p.drinkAnim - dt * 2.4);
+    if (p.fullHpHintCd > 0) p.fullHpHintCd = Math.max(0, p.fullHpHintCd - dt);
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
+
+    const diff = this._getDifficulty();
+    // Passive HP regeneration after regenDelay without taking damage (disabled in Hardcore!)
+    p.timeSinceHit += dt;
+    if (diff.regenRate > 0 && p.timeSinceHit >= diff.regenDelay && p.hp < p.maxHp) {
+      p.isRegenerating = true;
+      const regenRate = p.overpower ? diff.regenRate * 1.45 : diff.regenRate;
+      p.hp = Math.min(p.maxHp, p.hp + regenRate * dt);
+    } else {
+      p.isRegenerating = false;
+    }
     if (this.screechGlitch > 0) this.screechGlitch = Math.max(0, this.screechGlitch - dt * 1.6);
     if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 2.4);
     if (this.comboTimer > 0) {
@@ -832,9 +1495,9 @@ export class BohorrorGame {
       if (this.bannerTimer <= 0) this.dom.banner.style.opacity = '0';
     }
 
-    // Automatic fire for SMG when held
+    // Automatic fire for SMG when held (keyboard/mouse, gamepad, or touch)
     const activeW = WEAPONS[p.weapons[p.activeWeaponSlot] || 'fists'];
-    if (this.firingHeld && activeW.auto && p.attackCd <= 0) {
+    if ((this.firingHeld || this.padAttackHeld || this.touchAttackHeld) && activeW.auto && p.attackCd <= 0) {
       this.tryAttack();
     }
 
@@ -843,7 +1506,7 @@ export class BohorrorGame {
     }
 
     if (p.bac > 0) {
-      const decayRate = p.overpower ? 3.8 : 2.2;
+      const decayRate = (p.overpower ? 3.8 : 2.2) * diff.bacDecayMult;
       p.bac = Math.max(0, p.bac - decayRate * dt);
       if (p.overpower && p.bac < 40 && p.buffs.grappa <= 0) {
         p.overpower = false;
@@ -866,16 +1529,18 @@ export class BohorrorGame {
       }
     }
 
+    const kb = this.settings.keyBinds;
     const turnSpeed = 2.55;
-    if (this.keys.has('ArrowLeft') || this.keys.has('KeyQ')) p.dir -= turnSpeed * dt;
-    if (this.keys.has('ArrowRight')) p.dir += turnSpeed * dt;
+    if (this.keys.has(kb.turnLeft) || (this.keys.has('KeyQ') && !Object.values(kb).includes('KeyQ'))) p.dir -= turnSpeed * dt;
+    if (this.keys.has(kb.turnRight)) p.dir += turnSpeed * dt;
+    if (Math.abs(this.padTurn) > 0) p.dir += this.padTurn * turnSpeed * this.settings.padSens * dt;
 
-    let fwd = 0;
-    let strafe = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) fwd += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) fwd -= 1;
-    if (this.keys.has('KeyA')) strafe -= 1;
-    if (this.keys.has('KeyD')) strafe += 1;
+    let fwd = -this.padMoveY - this.touchMoveY;
+    let strafe = this.padMoveX + this.touchMoveX;
+    if (this.keys.has(kb.moveFwd) || (this.keys.has('ArrowUp') && !Object.values(kb).includes('ArrowUp'))) fwd += 1;
+    if (this.keys.has(kb.moveBack) || (this.keys.has('ArrowDown') && !Object.values(kb).includes('ArrowDown'))) fwd -= 1;
+    if (this.keys.has(kb.strafeLeft)) strafe -= 1;
+    if (this.keys.has(kb.strafeRight)) strafe += 1;
 
     const dirX = Math.cos(p.dir);
     const dirY = Math.sin(p.dir);
@@ -1028,7 +1693,8 @@ export class BohorrorGame {
 
     this.audio.updateAtmosphere(nearestDist, p.overpower, p.drunkVisual, this.time);
 
-    const rollDeg = Math.sin(this.time * 1.75) * p.drunkVisual * 6.5;
+    const effectiveDrunk = p.drunkVisual * this.settings.drunkIntensity;
+    const rollDeg = Math.sin(this.time * 1.75) * effectiveDrunk * 6.5 * diff.drunkSwayMult;
     const shakeX = (Math.random() - 0.5) * this.screenShake * 18;
     const shakeY = (Math.random() - 0.5) * this.screenShake * 14;
     const scale = 1.0 + p.drunkVisual * 0.14;
@@ -1044,7 +1710,7 @@ export class BohorrorGame {
     const sec = this.level.secretAreas.find((s) => s.id === secId);
     if (sec && !sec.discovered) {
       sec.discovered = true;
-      const pts = 350;
+      const pts = this._scaleScore(350);
       this.score += pts;
       this.scoreBreakdown.secretsCount += 1;
       this.scoreBreakdown.secretsScore += pts;
@@ -1070,13 +1736,14 @@ export class BohorrorGame {
         this._consumeBottle(item.type);
       }
     } else if (item.kind === 'weapon') {
+      const diff = this._getDifficulty();
       const wId = item.type;
       const wDef = WEAPONS[wId];
       const existingSlot = p.weapons.indexOf(wId);
       if (existingSlot !== -1) {
-        // Already have this weapon -> add its ammo!
         item.collected = true;
-        const added = item.ammo ?? Math.ceil(wDef.startAmmo * 0.7);
+        const baseAdd = item.ammo ?? Math.ceil(wDef.startAmmo * 0.7);
+        const added = Math.max(1, Math.round(baseAdd * diff.ammoMult));
         p.ammo[wId] = (p.ammo[wId] || 0) + added;
         this.audio.playAmmoPickup();
         this._showBanner(`${wDef.shortName}: +${added} ${wDef.ammoLabel}`, wDef.color, 2.0);
@@ -1085,31 +1752,53 @@ export class BohorrorGame {
         if (freeW !== -1) {
           item.collected = true;
           p.weapons[freeW] = wId;
-          p.ammo[wId] = (p.ammo[wId] || 0) + (item.ammo ?? wDef.startAmmo);
+          const baseAdd = item.ammo ?? wDef.startAmmo;
+          const added = item.dropCooldown !== undefined ? baseAdd : Math.max(1, Math.round(baseAdd * diff.ammoMult));
+          p.ammo[wId] = (p.ammo[wId] || 0) + added;
           p.activeWeaponSlot = freeW;
           this.audio.playAmmoPickup();
           this._showBanner(`NUOVA ARMA: ${wDef.name.toUpperCase()}!`, wDef.color, 2.4);
         } else {
-          // Inventory full -> tell player to drop with G!
           this._showBanner(`ARMI PIENE! PREMI [G] PER DROPPARE E PRENDERE ${wDef.shortName}`, '#ffaa44', 1.4);
           return;
         }
       }
     } else if (item.kind === 'ammo') {
       item.collected = true;
+      const diff = this._getDifficulty();
       const am = AMMO_PACKS[item.type];
-      p.ammo[am.weaponId] = (p.ammo[am.weaponId] || 0) + am.amount;
+      const amt = Math.max(1, Math.round(am.amount * diff.ammoMult));
+      p.ammo[am.weaponId] = (p.ammo[am.weaponId] || 0) + amt;
       this.audio.playAmmoPickup();
-      this._showBanner(`MUNIZIONI: ${am.name.toUpperCase()}`, am.color, 2.0);
+      this._showBanner(`MUNIZIONI: ${am.name.split('(')[0].trim().toUpperCase()} (+${amt})`, am.color, 2.0);
+    } else if (item.kind === 'heal') {
+      if (p.hp >= p.maxHp) {
+        if (p.fullHpHintCd <= 0) {
+          p.fullHpHintCd = 2.2;
+          this._showBanner('VITA AL MASSIMO — CURA LASCIATA A TERRA', '#7dffab', 1.4);
+        }
+        return;
+      }
+      item.collected = true;
+      const hDef = HEAL_ITEMS[item.type];
+      const prevHp = p.hp;
+      p.hp = Math.min(p.maxHp, p.hp + hDef.heal);
+      const healed = Math.round(p.hp - prevHp);
+      if (hDef.cureHangover) p.hangoverTimer = 0;
+      const pts = this._scaleScore(hDef.score);
+      this.score += pts;
+      this.audio.playHealPickup();
+      this._showBanner(`${hDef.name.toUpperCase()}: +${healed} HP (+${pts} PT)`, hDef.color, 2.2);
     } else if (item.kind === 'relic') {
       item.collected = true;
       const rel = RELICS[item.type];
       const rar = RARITY_INFO[rel.rarity];
-      this.score += rel.score;
-      this.scoreBreakdown.relicsScore += rel.score;
-      this.collectedRelics.push(rel);
+      const pts = this._scaleScore(rel.score);
+      this.score += pts;
+      this.scoreBreakdown.relicsScore += pts;
+      this.collectedRelics.push({ ...rel, finalScore: pts });
       this.audio.playRelicPickup(rel.rarity);
-      this._showBanner(`[${rar.label}] ${rel.name.toUpperCase()} (+${rel.score} PT)`, rar.color, 2.6);
+      this._showBanner(`[${rar.label}] ${rel.name.toUpperCase()} (+${pts} PT)`, rar.color, 2.6);
     }
 
     this._updateHud();
@@ -1119,6 +1808,8 @@ export class BohorrorGame {
     const stats = this._getStats();
     const dmg = Math.max(2, Math.round(rawDmg * (1 - stats.def)));
     this.player.hp = Math.max(0, this.player.hp - dmg);
+    this.player.timeSinceHit = 0;
+    this.player.isRegenerating = false;
     this.damageFlash = 0.75;
     this.screenShake = Math.max(this.screenShake, 0.45);
 
@@ -1208,8 +1899,8 @@ export class BohorrorGame {
     this._releasePointer();
     this.dom.canvas.style.transform = 'none';
 
-    const escapePreview = 450 * this.floorNum;
-    const clearPreview = 300 * this.floorNum;
+    const escapePreview = this._scaleScore(450 * this.floorNum);
+    const clearPreview = this._scaleScore(300 * this.floorNum);
     this.dom.exitTitle.textContent = `PIANO ${this.floorNum} COMPLETATO!`;
     this.dom.exitDesc.textContent =
       `Hai raggiunto l'uscita! Score attuale: ${this.score} PT. Puoi uscire vivo dalla casa adesso (+${escapePreview} PT Bonus Fuga) oppure scendere al Piano ${this.floorNum + 1} (+${clearPreview} PT) per cercare tesori più rari!`;
@@ -1227,15 +1918,22 @@ export class BohorrorGame {
 
     if (!isVictory) this.audio.playGameOver();
     const isNewRecord = this._saveHighScore();
+    const diff = this._getDifficulty();
+    const justUnlockedHardcore = isVictory && this.difficultyId === 'hard' ? this._unlockHardcore() : false;
 
     this.dom.endTitle.textContent = isVictory
       ? 'SEI USCITO DALLA CASA INFESTATA!'
       : 'SEI STATO POSSEDUTO...';
     this.dom.endTitle.style.color = isVictory ? '#ffd73b' : '#ff3848';
+    if (this.dom.endPlayerLine) {
+      this.dom.endPlayerLine.textContent = `Scacciafantasmi: ${this.nickname || 'Sconosciuto'}`;
+    }
 
     this.dom.endScoreBig.innerHTML = `
+      <span class="diff-badge" style="border-color:${diff.color};color:${diff.color}">${diff.name} (x${diff.scoreMult})</span>
       SCORE FINALE: <strong>${this.score} PT</strong>
       ${isNewRecord ? '<span class="new-rec">NUOVO RECORD!</span>' : `<span class="best-rec">RECORD: ${this.highScore} PT</span>`}
+      ${justUnlockedHardcore ? '<div class="unlock-banner">MODALITÀ HARDCORE SBLOCCATA!</div>' : ''}
     `;
 
     const sb = this.scoreBreakdown;
@@ -1252,8 +1950,9 @@ export class BohorrorGame {
     const order = { legendary: 0, epic: 1, rare: 2, common: 3 };
     const grouped = new Map();
     for (const r of this.collectedRelics) {
-      const cur = grouped.get(r.id) || { ...r, qty: 0 };
+      const cur = grouped.get(r.id) || { ...r, qty: 0, totalPts: 0 };
       cur.qty += 1;
+      cur.totalPts += r.finalScore ?? r.score;
       grouped.set(r.id, cur);
     }
     const list = Array.from(grouped.values()).sort((a, b) => order[a.rarity] - order[b.rarity]);
@@ -1267,7 +1966,7 @@ export class BohorrorGame {
           return `<div class="relic-row" style="border-color:${rar.color}">
             <span class="rar-tag" style="color:${rar.color}">[${rar.label}]</span>
             <span class="rel-name">${r.name} ${r.qty > 1 ? `x${r.qty}` : ''}</span>
-            <span class="rel-pts">+${r.score * r.qty} PT</span>
+            <span class="rel-pts">+${r.totalPts} PT</span>
           </div>`;
         })
         .join('');
@@ -1288,7 +1987,7 @@ export class BohorrorGame {
       particles: this.particles,
       projectiles: this.projectiles,
       exitUnlocked: alive === 0,
-      drunkVisual: this.player.drunkVisual,
+      drunkVisual: this.player.drunkVisual * this.settings.drunkIntensity,
       visionRange: stats.vis,
       xrayActive: stats.xray,
       isOverpower: this.player.overpower,
@@ -1301,6 +2000,8 @@ export class BohorrorGame {
       activeWeaponId: activeWId,
       bobPhase: this.player.bobPhase,
       speedRatio: stats.spd / 3.0,
+      brightness: this.settings.brightness,
+      crtScanlines: this.settings.crtScanlines,
     });
     this._renderMinimap(stats.xray, alive === 0);
   }
@@ -1340,6 +2041,7 @@ export class BohorrorGame {
       if (!xray && !this.explored.has(key)) continue;
       if (item.kind === 'bottle') mctx.fillStyle = BOTTLES[item.type].color;
       else if (item.kind === 'weapon') mctx.fillStyle = WEAPONS[item.type].color;
+      else if (item.kind === 'heal') mctx.fillStyle = '#5cff9d';
       else if (item.kind === 'relic') mctx.fillStyle = RARITY_INFO[RELICS[item.type].rarity].color;
       else mctx.fillStyle = '#d8d8d8';
       mctx.fillRect(item.x * sz - 1, item.y * sz - 1, 3, 3);
@@ -1371,7 +2073,10 @@ export class BohorrorGame {
     const alive = this.level ? this.level.ghosts.filter((g) => !g.dead).length : 0;
 
     this.dom.hpBar.style.width = `${(p.hp / p.maxHp) * 100}%`;
-    this.dom.hpText.textContent = `${Math.ceil(p.hp)}/${p.maxHp}`;
+    this.dom.hpBar.classList.toggle('regen-pulse', p.isRegenerating);
+    this.dom.hpText.textContent = p.isRegenerating
+      ? `${Math.ceil(p.hp)}/${p.maxHp} +RIG`
+      : `${Math.ceil(p.hp)}/${p.maxHp}`;
 
     this.dom.bacBar.style.width = `${p.bac}%`;
     this.dom.bacText.textContent = p.overpower
@@ -1381,10 +2086,11 @@ export class BohorrorGame {
       : `${Math.round(p.bac)}%`;
     this.dom.bacBar.classList.toggle('op-pulse', p.overpower);
 
+    const diff = this._getDifficulty();
     this.dom.ghostCount.textContent = alive === 0 ? 'USCITA APERTA!' : `FANTASMI: ${alive}`;
     this.dom.ghostCount.style.color = alive === 0 ? '#50ff78' : '#ff6868';
     this.dom.scoreText.textContent = `PT: ${this.score} (REC: ${Math.max(this.score, this.highScore)})`;
-    this.dom.floorText.textContent = `PIANO ${this.floorNum} (∞)`;
+    this.dom.floorText.textContent = `${this.nickname || 'UBRIACO'} • PIANO ${this.floorNum} (∞) • ${diff.name}`;
 
     const buffs = [];
     if (p.overpower) buffs.push({ label: 'OVERPOWER', col: '#ffd73b', t: `${Math.round(p.bac)}%` });

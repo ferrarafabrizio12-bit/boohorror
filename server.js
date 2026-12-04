@@ -129,12 +129,17 @@ if (require.main === module) {
   const port = portArg ? parseInt(portArg.split('=')[1], 10) : 4747;
   const autoOpen = args.includes('--open');
   const autoClose = args.includes('--autoclose');
+  const lanMode = args.includes('--lan');
+  const bindHost = lanMode ? '0.0.0.0' : '127.0.0.1';
 
   const server = createGameServer({ autoClose });
-  server.listen(Number.isFinite(port) ? port : 4747, '127.0.0.1', () => {
+  server.listen(Number.isFinite(port) ? port : 4747, bindHost, () => {
     const actualPort = server.address().port;
     const url = `http://127.0.0.1:${actualPort}/`;
     console.log(`BOOHORROR_READY ${url}`);
+    if (lanMode) {
+      console.log(`BOOHORROR_LAN_ENABLED port=${actualPort} (apri http://<IP-DEL-TUO-PC>:${actualPort}/ da smartphone/tablet sulla stessa Wi-Fi)`);
+    }
     if (autoOpen) openBrowserWindow(url);
   });
 }

@@ -1,5 +1,96 @@
 // Haunted House Roguelike Generator, Alcohols, Weapons, Ammo, Relics & Ghosts
 
+export const DIFFICULTIES = {
+  easy: {
+    id: 'easy',
+    name: 'FACILE',
+    subtitle: 'Gita al Bar',
+    color: '#50ff78',
+    maxHp: 125,
+    regenDelay: 5.0,
+    regenRate: 5.0,
+    bacDecayMult: 0.75,
+    drunkSwayMult: 0.85,
+    visOffset: 1.0,
+    ghostHpMult: 0.75,
+    ghostDmgMult: 0.7,
+    ghostSpdMult: 0.85,
+    ghostCountDelta: -2,
+    healCountDelta: 2,
+    bottleCountDelta: 2,
+    ammoMult: 1.25,
+    scoreMult: 0.8,
+    starterBottle: 'whisky',
+    desc: '125 HP, rigenerazione rapida dopo 5s, fantasmi più deboli, +cure e +munizioni (Score x0.8).',
+  },
+  normal: {
+    id: 'normal',
+    name: 'NORMALE',
+    subtitle: 'Notte da Sbronzo',
+    color: '#ffd73b',
+    maxHp: 100,
+    regenDelay: 7.0,
+    regenRate: 3.5,
+    bacDecayMult: 1.0,
+    drunkSwayMult: 1.0,
+    visOffset: 0,
+    ghostHpMult: 1.0,
+    ghostDmgMult: 1.0,
+    ghostSpdMult: 1.0,
+    ghostCountDelta: 0,
+    healCountDelta: 0,
+    bottleCountDelta: 0,
+    ammoMult: 1.0,
+    scoreMult: 1.0,
+    starterBottle: 'whisky',
+    desc: '100 HP, rigenerazione dopo 7s, equilibrio classico di bottiglie, cure e spettri (Score x1.0).',
+  },
+  hard: {
+    id: 'hard',
+    name: 'DIFFICILE',
+    subtitle: 'Delirium Tremens',
+    color: '#ff6e3b',
+    maxHp: 90,
+    regenDelay: 10.0,
+    regenRate: 2.2,
+    bacDecayMult: 1.25,
+    drunkSwayMult: 1.12,
+    visOffset: -0.8,
+    ghostHpMult: 1.35,
+    ghostDmgMult: 1.4,
+    ghostSpdMult: 1.15,
+    ghostCountDelta: 3,
+    healCountDelta: -1,
+    bottleCountDelta: -1,
+    ammoMult: 0.85,
+    scoreMult: 1.5,
+    starterBottle: 'whisky',
+    desc: '90 HP, regen lenta dopo 10s, più fantasmi letali, meno cure e buio fitto (Score x1.5). Sblocca HARDCORE!',
+  },
+  hardcore: {
+    id: 'hardcore',
+    name: 'HARDCORE',
+    subtitle: 'Sbornia Mortale',
+    color: '#ff2e63',
+    maxHp: 75,
+    regenDelay: Infinity,
+    regenRate: 0,
+    bacDecayMult: 1.4,
+    drunkSwayMult: 1.3,
+    visOffset: -1.4,
+    ghostHpMult: 1.75,
+    ghostDmgMult: 1.85,
+    ghostSpdMult: 1.28,
+    ghostCountDelta: 5,
+    healCountDelta: -2,
+    bottleCountDelta: -2,
+    ammoMult: 0.7,
+    scoreMult: 2.25,
+    starterBottle: null,
+    desc: '75 HP, NESSUNA rigenerazione passiva, niente Whisky iniziale, orda letale e sbornia estrema (Score x2.25).',
+  },
+};
+
 export const BOTTLES = {
   whisky: {
     id: 'whisky',
@@ -220,6 +311,25 @@ export const AMMO_PACKS = {
   ammo_sniper: { id: 'ammo_sniper', weaponId: 'sniper', name: 'Colpi .50 Benedetti (+4)', amount: 4, color: '#80ff9c' },
 };
 
+export const HEAL_ITEMS = {
+  heal_small: {
+    id: 'heal_small',
+    name: 'Bende & Aspirina',
+    heal: 25,
+    cureHangover: false,
+    score: 30,
+    color: '#6bffa3',
+  },
+  heal_large: {
+    id: 'heal_large',
+    name: 'Kit Pronto Soccorso',
+    heal: 55,
+    cureHangover: true,
+    score: 60,
+    color: '#3eff7e',
+  },
+};
+
 export const RARITY_INFO = {
   common: { label: 'COMUNE', color: '#b8c0cc' },
   rare: { label: 'RARO', color: '#4dc3ff' },
@@ -326,7 +436,8 @@ function pick(arr) {
 }
 
 // Infinite Roguelike Procedural Floor Generator
-export function generateLevel(floorNum) {
+export function generateLevel(floorNum, difficultyId = 'normal') {
+  const diff = DIFFICULTIES[difficultyId] || DIFFICULTIES.normal;
   const theme = FLOOR_THEMES[(floorNum - 1) % FLOOR_THEMES.length];
   const size = Math.min(31, 21 + Math.floor((floorNum - 1) / 2) * 2);
   const rows = size;
@@ -610,9 +721,9 @@ export function generateLevel(floorNum) {
     bobOffset: Math.random() * Math.PI * 2,
   });
 
-  // 2) Scatter Alcohol Bottles (9 - 14)
+  // 2) Scatter Alcohol Bottles (scaled by difficulty)
   const bottlePool = ['whisky', 'vodka', 'absinthe', 'rum', 'wine', 'whisky', 'vodka', 'grappa'];
-  const bottleCount = Math.min(16, 9 + Math.floor(floorNum * 0.8));
+  const bottleCount = Math.max(5, Math.min(18, 9 + Math.floor(floorNum * 0.8) + diff.bottleCountDelta));
   for (let i = 0; i < bottleCount; i++) {
     const t = takeRandomTile(normalTiles);
     if (!t) break;
@@ -680,6 +791,22 @@ export function generateLevel(floorNum) {
     });
   }
 
+  // 5b) Scatter Medkits / Heal Packs (scaled by difficulty)
+  const healCount = Math.max(1, 3 + Math.min(3, Math.floor(floorNum / 2)) + diff.healCountDelta);
+  for (let i = 0; i < healCount; i++) {
+    const t = takeRandomTile(normalTiles);
+    if (!t) break;
+    items.push({
+      id: `hl_${i}`,
+      kind: 'heal',
+      type: Math.random() < 0.7 ? 'heal_small' : 'heal_large',
+      x: t.x + 0.5,
+      y: t.y + 0.5,
+      collected: false,
+      bobOffset: Math.random() * Math.PI * 2,
+    });
+  }
+
   // 6) Populate Secret Areas with RARE/EPIC/LEGENDARY loot!
   const secretRelicPool = floorNum >= 3
     ? ['chalice', 'skull', 'grimoire', 'crown', 'elixir']
@@ -737,9 +864,9 @@ export function generateLevel(floorNum) {
     props.push({ type: 'candelabra', x: r.x + 0.35, y: r.y + 0.35 });
   }
 
-  // 8) Spawn Ghosts scaled by floorNum!
-  const hpScale = 1 + (floorNum - 1) * 0.14;
-  const ghostCount = Math.min(20, 7 + floorNum * 2);
+  // 8) Spawn Ghosts scaled by floorNum and difficulty!
+  const hpScale = (1 + (floorNum - 1) * 0.14) * diff.ghostHpMult;
+  const ghostCount = Math.max(4, Math.min(24, 7 + floorNum * 2 + diff.ghostCountDelta));
   const ghostCandidates = normalTiles.filter(
     (t) => Math.hypot(t.x + 0.5 - playerStart.x, t.y + 0.5 - playerStart.y) > 4.5
   );
@@ -749,9 +876,9 @@ export function generateLevel(floorNum) {
     if (!t) break;
     const roll = Math.random();
     const gId =
-      floorNum === 1
+      floorNum === 1 && difficultyId !== 'hardcore'
         ? roll < 0.55 ? 'shadow' : roll < 0.9 ? 'banshee' : 'poltergeist'
-        : roll < 0.35 ? 'shadow' : roll < 0.72 ? 'banshee' : 'poltergeist';
+        : roll < 0.32 ? 'shadow' : roll < 0.68 ? 'banshee' : 'poltergeist';
     const gType = GHOST_TYPES[gId];
     ghosts.push({
       id: `g_${floorNum}_${i}`,
@@ -761,8 +888,8 @@ export function generateLevel(floorNum) {
       y: t.y + 0.5,
       hp: Math.round(gType.hp * hpScale),
       maxHp: Math.round(gType.hp * hpScale),
-      speed: gType.speed + Math.min(0.45, (floorNum - 1) * 0.05),
-      damage: Math.round(gType.damage * (1 + (floorNum - 1) * 0.08)),
+      speed: (gType.speed + Math.min(0.45, (floorNum - 1) * 0.05)) * diff.ghostSpdMult,
+      damage: Math.round(gType.damage * (1 + (floorNum - 1) * 0.08) * diff.ghostDmgMult),
       range: gType.range,
       score: Math.round(gType.score * (1 + (floorNum - 1) * 0.2)),
       semiInvisible: !!gType.semiInvisible,
@@ -783,7 +910,7 @@ export function generateLevel(floorNum) {
   // Spawn Boss every 3 floors (3, 6, 9...) in exitRoom!
   if (floorNum % 3 === 0) {
     const bossDef = GHOST_TYPES.boss;
-    const bossHp = Math.round(bossDef.hp * (1 + Math.floor(floorNum / 3 - 1) * 0.35));
+    const bossHp = Math.round(bossDef.hp * (1 + Math.floor(floorNum / 3 - 1) * 0.35) * diff.ghostHpMult);
     ghosts.push({
       id: `boss_${floorNum}`,
       type: 'boss',
@@ -792,8 +919,8 @@ export function generateLevel(floorNum) {
       y: exitRoom.cy + 0.5,
       hp: bossHp,
       maxHp: bossHp,
-      speed: bossDef.speed,
-      damage: bossDef.damage,
+      speed: bossDef.speed * diff.ghostSpdMult,
+      damage: Math.round(bossDef.damage * diff.ghostDmgMult),
       range: bossDef.range,
       score: bossDef.score * Math.max(1, Math.floor(floorNum / 3)),
       semiInvisible: false,
