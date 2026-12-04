@@ -1,0 +1,24 @@
+{
+  "name": "boohorror",
+  "version": "1.0.0",
+  "description": "BOOHORROR - Retro creepy drunk ghost-smashing roguelike horror game for Windows & macOS",
+  "license": "MIT",
+  "main": "electron-main.js",
+  "keywords": [
+    "retro",
+    "horror",
+    "roguelike",
+    "raycaster",
+    "fps",
+    "electron",
+    "game"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "web": "node server.js --open",
+    "test": "node tests/verify.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}

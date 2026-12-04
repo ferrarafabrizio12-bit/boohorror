@@ -1,0 +1,23 @@
+# Dependencies & builds
+node_modules/
+dist/
+build/
+release/
+out/
+
+# Local OS shortcuts / binaries containing machine-specific paths
+*.lnk
+*.exe
+
+# Logs & environment
+*.log
+npm-debug.log*
+.env
+.env.*
+
+# OS files
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini

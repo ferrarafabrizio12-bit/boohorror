@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <title>BOOHORROR — Roguelike Ubriaco nella Casa Infestata</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="game-shell">
+      <div id="viewport-wrap">
+        <canvas id="game-canvas"></canvas>
+        <div class="crt-vignette"></div>
+        <div class="crt-scanlines"></div>
+
+        <div id="banner"></div>
+        <div id="lock-hint">
+          CLICCA SULLO SCHERMO PER BLOCCARE IL MOUSE | [ESC] PAUSA
+        </div>
+
+        <div id="hud">
+          <div class="hud-top">
+            <div class="hud-panel left-panel">
+              <div class="stat-row">
+                <span class="label hp-lbl">VITA</span>
+                <div class="bar-track">
+                  <div id="hp-bar" class="bar-fill hp-fill"></div>
+                </div>
+                <span id="hp-text" class="val">100/100</span>
+              </div>
+              <div class="stat-row">
+                <span class="label bac-lbl">SBORNIA</span>
+                <div class="bar-track">
+                  <div id="bac-bar" class="bar-fill bac-fill"></div>
+                </div>
+                <span id="bac-text" class="val">0%</span>
+              </div>
+              <div id="stats-text" class="stats-line">
+                ATK:11 VEL:2.9 VIS:5 DEF:0%
+              </div>
+              <div id="buffs-row" class="buffs-row"></div>
+            </div>
+
+            <div class="hud-panel center-panel">
+              <div id="floor-text" class="floor-lbl">PIANO 1 (∞)</div>
+              <div id="ghost-count" class="ghost-lbl">FANTASMI: 0</div>
+              <div id="score-text" class="score-lbl">PT: 0</div>
+            </div>
+
+            <div class="hud-panel right-panel">
+              <canvas id="minimap"></canvas>
+              <div class="mini-btns">
+                <button id="mute-btn" class="mini-btn" type="button">
+                  AUDIO: ON (M)
+                </button>
+                <button id="fs-btn" class="mini-btn" type="button">
+                  SCHERMO INTERO
+                </button>
+                <button id="pause-btn" class="mini-btn" type="button">
+                  PAUSA (ESC)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-bottom">
+            <div class="bars-row">
+              <div class="bar-group">
+                <div class="bar-group-lbl">ALCOLICI (1-4 / F / DX)</div>
+                <div class="slots-bar">
+                  <div class="slot bottle-slot" data-slot="0"></div>
+                  <div class="slot bottle-slot" data-slot="1"></div>
+                  <div class="slot bottle-slot" data-slot="2"></div>
+                  <div class="slot bottle-slot" data-slot="3"></div>
+                </div>
+              </div>
+
+              <div class="bar-group">
+                <div class="bar-group-lbl">
+                  ARMI (Z-V / TAB) &amp;
+                  <span id="drop-link" class="drop-link">[G] DROPPA</span>
+                </div>
+                <div class="slots-bar">
+                  <div class="slot weapon-slot" data-wslot="0"></div>
+                  <div class="slot weapon-slot" data-wslot="1"></div>
+                  <div class="slot weapon-slot" data-wslot="2"></div>
+                  <div class="slot weapon-slot" data-wslot="3"></div>
+                </div>
+              </div>
+            </div>
+            <div class="controls-mini">
+              WASD: Muovi | Mouse/Frecce: Gira | Click/Spazio: Spara/Spacca |
+              F/1-4: Bevi | Tab: Cambia Arma | G: Droppa | E: Porte/Segreti |
+              ESC: Pausa
+            </div>
+          </div>
+        </div>
+
+        <!-- HOME MENU -->
+        <div id="overlay" class="modal-screen">
+          <div class="menu-box">
+            <div class="retro-tag">
+              EDIZIONE ROGUELIKE INFINITA // WINDOWS &amp; MAC
+            </div>
+            <h1 id="overlay-title">BOOHORROR</h1>
+            <div id="home-highscore" class="home-hs">
+              HIGH SCORE ATTUALE: 0 PT
+            </div>
+            <p id="overlay-desc">
+              Esplora una casa infestata
+              <strong>procedurale e infinita</strong>: bevi alcolici per
+              potenziarti e scatenare l'<strong>OVERPOWER UBRIACO</strong>,
+              trova <strong>armi</strong> (Lama, Pistola, Mitra, Doppietta,
+              Cecchino) con munizioni specifiche, scopri
+              <strong>aree segrete</strong> dietro muri crepati e raccogli
+              <strong>oggetti speciali</strong> rari. Esci vivo dalla casa con
+              il punteggio più alto possibile!
+            </p>
+
+            <div class="bottles-guide">
+              <div class="bg-item">
+                <span style="color: #ff9632">WHISKY</span>: Attacco +++
+              </div>
+              <div class="bg-item">
+                <span style="color: #64d8ff">VODKA</span>: Velocità +++
+              </div>
+              <div class="bg-item">
+                <span style="color: #50ff78">ASSENZIO</span>: Visione &amp;
+                Raggi-X
+              </div>
+              <div class="bg-item">
+                <span style="color: #ff4b4b">RUM</span>: Scudo &amp; +40 HP
+              </div>
+              <div class="bg-item">
+                <span style="color: #ffd73b">GRAPPA</span>: OVERPOWER TOTALE!
+              </div>
+              <div class="bg-item">
+                <span style="color: #d9486b">VINO</span>: +20 HP &amp; Sbornia
+              </div>
+            </div>
+
+            <button id="start-btn" class="primary-btn" type="button">
+              ENTRA NELLA CASA (NUOVA RUN)
+            </button>
+
+            <div class="menu-controls">
+              <span><strong>WASD</strong> Muoviti</span>
+              <span><strong>Mouse / Frecce</strong> Guarda</span>
+              <span><strong>Click Sx / Spazio</strong> Spara / Spacca</span>
+              <span><strong>Click Dx / F / 1-4</strong> Bevi</span>
+              <span><strong>Z-V / Tab</strong> Armi</span>
+              <span><strong>G</strong> Droppa Arma</span>
+              <span><strong>E</strong> Porte / Muri Segreti</span>
+              <span><strong>ESC</strong> Pausa</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- PAUSE MENU -->
+        <div id="pause-overlay" class="modal-screen" style="display: none">
+          <div class="menu-box small-box">
+            <div class="retro-tag">GIOCO IN PAUSA</div>
+            <h2>PAUSA</h2>
+            <p id="pause-score" class="sub-info">Score attuale: 0 PT</p>
+            <div class="btn-stack">
+              <button id="resume-btn" class="primary-btn" type="button">
+                RIPRENDI RUN
+              </button>
+              <button id="restart-btn" class="secondary-btn" type="button">
+                NUOVA RUN
+              </button>
+              <button
+                id="home-btn"
+                class="secondary-btn danger-btn"
+                type="button"
+              >
+                TORNA ALLA HOME
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- EXIT / CONTINUE ROGUELIKE CHOICE -->
+        <div id="exit-overlay" class="modal-screen" style="display: none">
+          <div class="menu-box small-box">
+            <div class="retro-tag">BIVIO ROGUELIKE</div>
+            <h2 id="exit-title">PIANO COMPLETATO!</h2>
+            <p id="exit-desc"></p>
+            <div class="btn-stack">
+              <button
+                id="exit-escape-btn"
+                class="primary-btn gold-btn"
+                type="button"
+              >
+                ESCI DALLA CASA
+              </button>
+              <button id="exit-next-btn" class="secondary-btn" type="button">
+                SCENDI AL PROSSIMO PIANO
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- END / HIGH SCORE & RELICS SUMMARY -->
+        <div id="end-overlay" class="modal-screen" style="display: none">
+          <div class="menu-box wide-box">
+            <div class="retro-tag">RIEPILOGO RUN</div>
+            <h2 id="end-title">RIEPILOGO</h2>
+            <div id="end-score-big" class="end-score-big"></div>
+
+            <div class="end-columns">
+              <div class="end-col">
+                <h3>DETTAGLIO SCORE</h3>
+                <div id="end-breakdown" class="breakdown-list"></div>
+              </div>
+              <div class="end-col">
+                <h3>OGGETTI SPECIALI TROVATI</h3>
+                <div id="end-relics" class="relics-list"></div>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button id="end-restart-btn" class="primary-btn" type="button">
+                NUOVA RUN
+              </button>
+              <button id="end-home-btn" class="secondary-btn" type="button">
+                TORNA ALLA HOME
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
